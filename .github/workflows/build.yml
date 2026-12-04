@@ -179,10 +179,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # sudo is required here: unlike the container jobs above, this job runs
+      # directly on the ubuntu runner as the non-root runner user.
       - name: Install system build dependencies
         run: |
-          apt-get update
-          apt-get install -y curl build-essential gcc cmake pkg-config libssl-dev unzip
+          sudo apt-get update
+          sudo apt-get install -y curl build-essential gcc cmake pkg-config libssl-dev unzip
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
