@@ -38,8 +38,8 @@ Avoids `cargo install` recompiling the tool's dependency tree on every run (the 
 **D6: Report as workflow artifacts, not Sonar.**
 Upload `mutants.out/` (HTML + `mutants.json`) via `actions/upload-artifact`. Sonar has no native mutation-score ingestion, and mixing it into the coverage report would be misleading.
 
-**D7: Job placement — its own job, parallel to `analysis`.**
-The mutation run rebuilds the tree per mutant, so it must not share the `analysis` job's `target/` cache assumptions. It gets its own job with the same cache/restore pattern as `build`, `needs: build` so the cold-cache cost is paid once.
+**D7: Job placement — its own job, parallel to `analysis`, on the bare ubuntu runner (no bookworm container).**
+The mutation run rebuilds the tree per mutant, so it must not share the `analysis` job's `target/` cache assumptions. It gets its own job with the same cache/restore pattern as `build`, `needs: build` so the cold-cache cost is paid once. Implementation finding: the prebuilt cargo-mutants release binary requires GLIBC_2.39 while `debian:bookworm-slim` ships 2.36, so the job deliberately runs on `ubuntu-latest` (24.04) without a container — glibc parity with the runtime image only matters for the release binary, not for test runs. On the bare runner the apt step therefore needs `sudo`.
 
 ## Risks / Trade-offs
 
@@ -48,6 +48,8 @@ The mutation run rebuilds the tree per mutant, so it must not share the `analysi
 - [Risk] `#[serial]`/env-touching tests flake under mutation → Mitigation: per-scenario timeout (D4) classifies hangs as `timeout`, not failure.
 - [Risk] Tool version drift changes mutant set/report schema → Mitigation: SHA-pinned install action; bump deliberately via dependabot-style PRs; JSON report schema changes only affect artifact consumers, not the build.
 - [Trade-off] Advisory-only means survivors can be ignored → Accepted for now; a later change can add a committed baseline and flip the job to blocking.
+- [Risk] Prebuilt tool binaries vs. container glibc → Verified in CI: cargo-mutants v27.1.0 needs GLIBC_2.39, so the job runs on ubuntu-latest without the bookworm container (see D7).
+- [Observed] First CI run: 112 mutants in ~7 min, 14 missed / 73 caught / 25 unviable / 0 timeout; exit code 2 (FoundProblems), absorbed by `continue-on-error: true`, report uploaded as the `mutation-report` artifact.
 
 ## Migration Plan
 
