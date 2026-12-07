@@ -1,0 +1,31 @@
+# cargo-mutants configuration, read by default from .cargo/mutants.toml.
+# Scope mutation testing to the pure parsing/domain logic; I/O, wiring and
+# signal-handling code is excluded because its mutants need external services
+# or just time out. See openspec/changes/add-mutation-testing/design.md.
+
+# Generate mutants only from these files.
+examine_globs = [
+    "src/data/**/*.rs",
+    "src/domain/**/*.rs",
+]
+
+# Belt-and-braces exclusions for I/O and wiring code.
+exclude_globs = [
+    "src/main.rs",
+    "src/config/**",
+    "src/metrics.rs",
+    "src/source/**",
+    "src/target/**",
+]
+
+# Copy the cached target/ dir into each mutant's scratch build directory, so
+# every mutant is an incremental rebuild of the crate only instead of a full
+# rebuild of the dependency tree (copy_target defaults to false).
+copy_target = true
+
+# Give each mutant's test run a floor of 60s and 3x the baseline test time as
+# headroom, so tests that touch env/global state (#[serial]) are reported as
+# "timeout" instead of hanging CI. The CI job additionally passes
+# `--timeout 60` as a hard per-scenario cap (absolute timeouts are CLI-only).
+minimum_test_timeout = 60.0
+timeout_multiplier = 3.0
