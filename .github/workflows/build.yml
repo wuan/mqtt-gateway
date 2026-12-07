@@ -159,8 +159,11 @@ jobs:
   # Advisory mutation testing with cargo-mutants, scoped by .cargo/mutants.toml
   # to src/data and src/domain. It runs in its own job because every mutant
   # rebuilds the tree in a scratch copy, so it must not share the `analysis`
-  # job. `continue-on-error` keeps it advisory: surviving mutants are reported
-  # via the uploaded artifact but never fail the workflow.
+  # job. The job is advisory end to end: the run step maps cargo-mutants'
+  # survivor/timeout exit codes to success so the check run stays green, and
+  # job-level `continue-on-error` additionally keeps the workflow run green
+  # if any other step (e.g. tool installation) fails. Surviving mutants are
+  # reported via the uploaded artifact, never as a failure.
   # NB: no debian:bookworm-slim container here, unlike the build jobs: the
   # prebuilt cargo-mutants binary needs GLIBC_2.39, and bookworm only has
   # 2.36. The mutants job only runs tests, so glibc parity with the runtime
@@ -219,11 +222,21 @@ jobs:
           tool: cargo-mutants
 
       # Scope, timeouts and target copying come from .cargo/mutants.toml;
-      # --timeout 60 is the hard per-scenario cap. No fail threshold is set:
-      # the exit code reports survivors, and continue-on-error keeps the
-      # workflow green regardless.
+      # --timeout 60 is the hard per-scenario cap. cargo-mutants exits 2 when
+      # mutants survive and 3 when scenarios time out; both are advisory
+      # outcomes reported via the artifact below, so they are mapped to
+      # success here — a nonzero exit would mark the job's check run red even
+      # with job-level continue-on-error, which only keeps the workflow run
+      # green. Real tool errors (exit 1, baseline failure 4) still fail this
+      # step and are absorbed by the job-level continue-on-error.
       - name: Run cargo mutants
-        run: cargo mutants --timeout 60
+        run: |
+          code=0
+          cargo mutants --timeout 60 || code=$?
+          case "$code" in
+            0|2|3) exit 0 ;;
+            *) exit "$code" ;;
+          esac
 
       - name: Upload mutation report
         if: always()
