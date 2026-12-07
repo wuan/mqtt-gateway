@@ -48,6 +48,37 @@ pub enum SourceType {
     Debug,
 }
 
+/// How the payload of a topic selected by a [`Pattern`] is decoded.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub enum ValueFormat {
+    /// A JSON object `{ sensor, time, value }` (the default sensor encoding).
+    #[serde(rename = "json")]
+    #[default]
+    Json,
+    /// A bare floating point number, for example `19.45`.
+    #[serde(rename = "float")]
+    Float,
+    /// A bare signed integer, for example `42`.
+    #[serde(rename = "int")]
+    Int,
+}
+
+/// Selects how the payload of matching topics is decoded.
+///
+/// `topic` is an MQTT topic filter (`+` matches a single level, `#` matches the
+/// remaining levels). The first pattern whose filter matches a message wins;
+/// topics that match no pattern keep the default JSON decoding.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Pattern {
+    pub(crate) topic: String,
+    #[serde(default)]
+    pub(crate) format: ValueFormat,
+    /// Value of the `sensor` tag for `float` and `int` patterns. Defaults to the
+    /// topic's location segment when omitted.
+    #[serde(default)]
+    pub(crate) sensor: Option<String>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Source {
     pub(crate) name: String,
@@ -55,6 +86,8 @@ pub struct Source {
     pub(crate) source_type: SourceType,
     pub(crate) prefix: String,
     pub(crate) targets: Option<Vec<Target>>,
+    #[serde(default)]
+    pub(crate) patterns: Option<Vec<Pattern>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
@@ -104,6 +137,9 @@ impl Config {
     /// drop every event, so reject such a configuration up front.
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         for source in &self.sources {
+            validate_source_prefix(&source.name, &source.prefix)?;
+            validate_patterns(&source.name, source.patterns.as_deref())?;
+
             let has_postgres = source.targets.as_ref().is_some_and(|targets| {
                 targets
                     .iter()
@@ -127,6 +163,55 @@ impl Config {
     }
 }
 
+/// Reject a source prefix that cannot be subscribed or routed deterministically.
+///
+/// A prefix is one or more topic segments, so it must not be empty, start or
+/// end with `/`, or contain the MQTT wildcards `+` or `#`. The error names the
+/// offending source so the operator can correct it before the gateway starts.
+fn validate_source_prefix(name: &str, prefix: &str) -> anyhow::Result<()> {
+    if prefix.is_empty() {
+        anyhow::bail!("source '{name}' has an empty prefix");
+    }
+    if prefix.starts_with('/') || prefix.ends_with('/') {
+        anyhow::bail!("source '{name}' has prefix '{prefix}' with a leading or trailing '/'");
+    }
+    if prefix.contains('+') || prefix.contains('#') {
+        anyhow::bail!(
+            "source '{name}' has prefix '{prefix}' containing an MQTT wildcard ('+' or '#')"
+        );
+    }
+
+    Ok(())
+}
+
+/// Reject a pattern topic filter that cannot be matched deterministically.
+///
+/// A filter is one or more non-empty topic segments. The multi-level wildcard
+/// `#` is only valid as the final segment. The error names the offending source
+/// so the operator can correct it before the gateway starts.
+fn validate_patterns(name: &str, patterns: Option<&[Pattern]>) -> anyhow::Result<()> {
+    let Some(patterns) = patterns else {
+        return Ok(());
+    };
+
+    for pattern in patterns {
+        let topic = &pattern.topic;
+        if topic.is_empty() {
+            anyhow::bail!("source '{name}' has a pattern with an empty topic");
+        }
+        if topic.starts_with('/') || topic.ends_with('/') || topic.contains("//") {
+            anyhow::bail!("source '{name}' has pattern topic '{topic}' with an empty segment");
+        }
+        if topic.split('/').any(|segment| segment == "#") && !topic.ends_with("#") {
+            anyhow::bail!(
+                "source '{name}' has pattern topic '{topic}' where '#' is not the final segment"
+            );
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,7 +227,7 @@ mod tests {
         database: "bar"
         "#;
 
-        let result: Target = serde_yaml_ng::from_str(yaml).unwrap();
+        let result: Target = serde_saphyr::from_str(yaml).unwrap();
 
         if let Target::InfluxDB { url, database, .. } = result {
             assert_eq!(url, "foo");
@@ -165,7 +250,7 @@ mod tests {
         password: "qux"
         "#;
 
-        let result: Target = serde_yaml_ng::from_str(yaml).unwrap();
+        let result: Target = serde_saphyr::from_str(yaml).unwrap();
         debug!("{:?}", result);
 
         if let Target::Postgresql {
@@ -202,7 +287,7 @@ mod tests {
             database: "qux"
         "#;
 
-        let result: Source = serde_yaml_ng::from_str(yaml).unwrap();
+        let result: Source = serde_saphyr::from_str(yaml).unwrap();
 
         assert_eq!(result.name, "foo");
         assert_eq!(result.source_type, SourceType::Sensor);
@@ -222,6 +307,68 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn test_deserialize_source_with_float_pattern() -> Result<()> {
+        let yaml = r#"
+        name: "sensors"
+        type: "sensor"
+        prefix: "sensors"
+        patterns:
+          - topic: "sensors/+/temperature"
+            format: "float"
+            sensor: "raw"
+        "#;
+
+        let result: Source = serde_saphyr::from_str(yaml).unwrap();
+        let patterns = result.patterns.unwrap();
+        assert_eq!(patterns.len(), 1);
+        assert_eq!(patterns[0].topic, "sensors/+/temperature");
+        assert_eq!(patterns[0].format, ValueFormat::Float);
+        assert_eq!(patterns[0].sensor.as_deref(), Some("raw"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_deserialize_source_with_int_pattern() -> Result<()> {
+        let yaml = r#"
+        name: "sensors"
+        type: "sensor"
+        prefix: "sensors"
+        patterns:
+          - topic: "sensors/+/count"
+            format: "int"
+            sensor: "raw"
+        "#;
+
+        let result: Source = serde_saphyr::from_str(yaml).unwrap();
+        let patterns = result.patterns.unwrap();
+        assert_eq!(patterns.len(), 1);
+        assert_eq!(patterns[0].topic, "sensors/+/count");
+        assert_eq!(patterns[0].format, ValueFormat::Int);
+        assert_eq!(patterns[0].sensor.as_deref(), Some("raw"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_deserialize_source_pattern_defaults_to_json() -> Result<()> {
+        let yaml = r#"
+        name: "sensors"
+        type: "sensor"
+        prefix: "sensors"
+        patterns:
+          - topic: "sensors/+/temperature"
+        "#;
+
+        let result: Source = serde_saphyr::from_str(yaml).unwrap();
+        let patterns = result.patterns.unwrap();
+        assert_eq!(patterns[0].format, ValueFormat::Json);
+        assert!(patterns[0].sensor.is_none());
+
+        Ok(())
+    }
+
     fn config(source_type: SourceType, target: Target) -> Config {
         Config {
             sources: vec![Source {
@@ -229,6 +376,7 @@ mod tests {
                 source_type,
                 prefix: "test".to_string(),
                 targets: Some(vec![target]),
+                patterns: None,
             }],
             mqtt_url: "mqtt://localhost:1883".to_string(),
             mqtt_client_id: "test".to_string(),
@@ -303,7 +451,7 @@ mod tests {
     sources: []
     "#;
 
-        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+        let config: Config = serde_saphyr::from_str(yaml).unwrap();
         assert!(config.mqtt_username.is_none());
         assert!(config.mqtt_password.is_none());
     }
@@ -318,7 +466,7 @@ mod tests {
     sources: []
     "#;
 
-        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
+        let config: Config = serde_saphyr::from_str(yaml).unwrap();
         assert_eq!(config.mqtt_username.as_deref(), Some("user"));
         assert_eq!(config.mqtt_password.as_deref(), Some("secret"));
     }
@@ -354,6 +502,7 @@ mod tests {
                 source_type: SourceType::OpenDTU,
                 prefix: "test".to_string(),
                 targets: None,
+                patterns: None,
             }],
             mqtt_url: "mqtt://localhost:1883".to_string(),
             mqtt_client_id: "test".to_string(),
@@ -362,5 +511,125 @@ mod tests {
         };
 
         assert!(config.validate().is_ok());
+    }
+
+    fn config_with_prefix(prefix: &str) -> Config {
+        Config {
+            sources: vec![Source {
+                name: "test".to_string(),
+                source_type: SourceType::Debug,
+                prefix: prefix.to_string(),
+                targets: None,
+                patterns: None,
+            }],
+            mqtt_url: "mqtt://localhost:1883".to_string(),
+            mqtt_client_id: "test".to_string(),
+            mqtt_username: None,
+            mqtt_password: None,
+        }
+    }
+
+    #[test]
+    fn test_validate_rejects_empty_prefix() {
+        let message = config_with_prefix("").validate().unwrap_err().to_string();
+
+        assert!(
+            message.contains("'test'"),
+            "error should name the source: {message}"
+        );
+    }
+
+    #[test]
+    fn test_validate_rejects_boundary_slash_prefix() {
+        for prefix in ["/home", "home/"] {
+            let message = config_with_prefix(prefix)
+                .validate()
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.contains("'test'"),
+                "error for '{prefix}' should name the source: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_rejects_wildcard_prefix() {
+        for prefix in ["home/+", "home/#", "+", "#"] {
+            assert!(
+                config_with_prefix(prefix).validate().is_err(),
+                "expected the prefix '{prefix}' to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_accepts_single_and_multi_segment_prefixes() {
+        for prefix in ["home", "home/shelly"] {
+            assert!(
+                config_with_prefix(prefix).validate().is_ok(),
+                "expected the prefix '{prefix}' to be accepted"
+            );
+        }
+    }
+
+    fn float_pattern(topic: &str) -> Pattern {
+        Pattern {
+            topic: topic.to_string(),
+            format: ValueFormat::Float,
+            sensor: None,
+        }
+    }
+
+    fn config_with_patterns(patterns: Vec<Pattern>) -> Config {
+        let mut config = config_with_prefix("sensors");
+        config.sources[0].patterns = Some(patterns);
+        config
+    }
+
+    #[test]
+    fn test_validate_rejects_empty_pattern_topic() {
+        let message = config_with_patterns(vec![float_pattern("")])
+            .validate()
+            .unwrap_err()
+            .to_string();
+
+        assert!(
+            message.contains("'test'"),
+            "error should name the source: {message}"
+        );
+    }
+
+    #[test]
+    fn test_validate_rejects_pattern_with_empty_segment() {
+        for topic in ["/sensors/+", "sensors//+", "sensors/+/"] {
+            assert!(
+                config_with_patterns(vec![float_pattern(topic)])
+                    .validate()
+                    .is_err(),
+                "expected pattern topic '{topic}' to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_rejects_non_final_hash() {
+        assert!(
+            config_with_patterns(vec![float_pattern("sensors/#/temperature")])
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_validate_accepts_valid_patterns() {
+        for topic in ["sensors/+/temperature", "sensors/#", "#"] {
+            assert!(
+                config_with_patterns(vec![float_pattern(topic)])
+                    .validate()
+                    .is_ok(),
+                "expected pattern topic '{topic}' to be accepted"
+            );
+        }
     }
 }
