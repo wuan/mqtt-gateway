@@ -139,7 +139,7 @@ jobs:
         run: cargo clippy --all-targets --message-format=json -- -D warnings &> clippy.json
 
       - name: Update Sonar
-        uses: sonarsource/sonarqube-scan-action@v8
+        uses: sonarsource/sonarqube-scan-action@v9
         if: github.secret_source == 'Actions'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
