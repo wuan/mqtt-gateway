@@ -2,7 +2,7 @@ use crate::domain::receiver::Receiver;
 use crate::domain::sources::Sources;
 use crate::domain::MqttClientDefault;
 use anyhow::Context;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{debug, info};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
@@ -52,7 +52,7 @@ impl Default for Shutdown {
 #[derive(Debug, Clone)]
 pub struct SensorReading {
     pub measurement: String,
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub location: String,
     pub sensor: String,
     pub value: f64,

@@ -8,7 +8,7 @@ use crate::target::create_targets;
 use crate::Number;
 use crate::Shutdown;
 use anyhow::Result;
-use chrono::Datelike;
+use jiff::tz::TimeZone;
 use log::{debug, trace, warn};
 use paho_mqtt::Message;
 use std::sync::{Arc, Mutex};
@@ -51,9 +51,9 @@ impl CheckMessage for OpenDTULogger {
             }
         };
         if let Some(data) = result1 {
-            let timestamp = match chrono::DateTime::from_timestamp(data.timestamp, 0) {
-                Some(timestamp) => timestamp,
-                None => {
+            let timestamp = match jiff::Timestamp::from_second(data.timestamp) {
+                Ok(timestamp) => timestamp,
+                Err(_) => {
                     warn!(
                         "OpenDTU: invalid timestamp {} on '{}'",
                         data.timestamp,
@@ -62,6 +62,7 @@ impl CheckMessage for OpenDTULogger {
                     return;
                 }
             };
+            let timestamp = timestamp.to_zoned_datetime(TimeZone::UTC);
             let month_string = timestamp.month().to_string();
             let year_string = timestamp.year().to_string();
             let year_month_string = format!("{:04}-{:02}", timestamp.year(), timestamp.month());
@@ -260,7 +261,7 @@ mod tests {
         let (tx, rx) = sync_channel(100);
         let mut logger = OpenDTULogger::new(vec![tx]);
 
-        // A timestamp far outside chrono's range must be rejected, not panic.
+        // A timestamp far outside jiff's range must be rejected, not panic.
         logger.check_message(&Message::new(
             "solar/114190641177/status/last_update",
             "999999999999999999",

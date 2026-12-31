@@ -46,11 +46,11 @@ impl CheckMessage for OpenMqttGatewayLogger {
             }
         };
         if let Some(data) = data {
-            let timestamp = chrono::offset::Utc::now();
+            let timestamp = jiff::Timestamp::now();
 
             let log_event = LogEvent::new(
                 "btle".to_string(),
-                timestamp.timestamp(),
+                timestamp.as_second(),
                 data.tags
                     .iter()
                     .map(|(k, v)| (k.clone(), v.clone()))

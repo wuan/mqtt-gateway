@@ -7,7 +7,7 @@ use crate::target::create_targets;
 use crate::Number;
 use crate::Shutdown;
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{debug, warn};
 use paho_mqtt::Message;
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,8 @@ impl SensorLogger {
         SensorLogger { txs: tx, patterns }
     }
 
-    fn convert_timestamp(timestamp: i64) -> Option<DateTime<Utc>> {
-        chrono::DateTime::from_timestamp(timestamp, 0)
+    fn convert_timestamp(timestamp: i64) -> Option<Timestamp> {
+        Timestamp::from_second(timestamp).ok()
     }
 
     /// Decode the default JSON payload `{ sensor, time, value }`.
@@ -90,7 +90,7 @@ impl SensorLogger {
             }
         };
 
-        let now = chrono::offset::Utc::now();
+        let now = Timestamp::now();
         let difference = now - date_time;
 
         let log_message = format!(
@@ -98,10 +98,10 @@ impl SensorLogger {
             location,
             measurement,
             result,
-            difference.num_milliseconds() as f32 / 1000.0,
+            difference.as_millis() as f32 / 1000.0,
         );
 
-        if difference.num_seconds().abs() > MAX_TIME_OFFSET_SECONDS {
+        if difference.as_secs().abs() > MAX_TIME_OFFSET_SECONDS {
             warn!(
                 "*** HIGH TIME OFFSET *** {} : {} - {}",
                 log_message, now, date_time
@@ -113,7 +113,7 @@ impl SensorLogger {
 
         let log_event = LogEvent::new_value_from_ref(
             measurement.to_string(),
-            date_time.timestamp(),
+            date_time.as_second(),
             vec![("location", location), ("sensor", &result.sensor)]
                 .into_iter()
                 .collect(),
@@ -158,7 +158,7 @@ impl SensorLogger {
         );
         let log_event = LogEvent::new_value_from_ref(
             measurement.to_string(),
-            chrono::offset::Utc::now().timestamp(),
+            Timestamp::now().as_second(),
             vec![("location", location), ("sensor", sensor)]
                 .into_iter()
                 .collect(),
@@ -383,7 +383,7 @@ mod tests {
     #[test]
     fn test_check_message() -> Result<()> {
         let topic = "klimalogger/location/temperature";
-        let timestamp = chrono::offset::Utc::now().timestamp();
+        let timestamp = Timestamp::now().as_second();
         let payload = format!(
             "{{\"sensor\": \"BME680\", \"time\": {}, \"value\": 19.45}}",
             timestamp
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn test_check_message_handles_future_timestamp() -> Result<()> {
         let topic = "klimalogger/location/temperature";
-        let future_timestamp = chrono::offset::Utc::now().timestamp() + 3600;
+        let future_timestamp = Timestamp::now().as_second() + 3600;
         let payload = format!(
             "{{\"sensor\": \"BME680\", \"time\": {}, \"value\": 19.45}}",
             future_timestamp
@@ -543,7 +543,7 @@ mod tests {
         let patterns = vec![int_pattern("sensors/+/count", Some("raw"))];
         let mut logger = SensorLogger::new(vec![tx], patterns);
 
-        let before = chrono::offset::Utc::now().timestamp();
+        let before = Timestamp::now().as_second();
         logger.check_message(&Message::new("sensors/kitchen/count", "42", QOS_1));
 
         let event = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(event.tags.get("sensor").unwrap(), "raw");
         assert_eq!(event.fields.get("value").unwrap(), &Number::Int(42));
         assert!(event.timestamp >= before);
-        assert!(event.timestamp <= chrono::offset::Utc::now().timestamp());
+        assert!(event.timestamp <= Timestamp::now().as_second());
 
         Ok(())
     }
@@ -620,7 +620,7 @@ mod tests {
         let patterns = vec![int_pattern("sensors/+/count", Some("raw"))];
         let mut logger = SensorLogger::new(vec![tx], patterns);
 
-        let timestamp = chrono::offset::Utc::now().timestamp();
+        let timestamp = Timestamp::now().as_second();
         let payload = format!(
             "{{\"sensor\": \"BME680\", \"time\": {}, \"value\": 42.0}}",
             timestamp
@@ -655,7 +655,7 @@ mod tests {
         let patterns = vec![float_pattern("sensors/+/temperature", Some("raw"))];
         let mut logger = SensorLogger::new(vec![tx], patterns);
 
-        let timestamp = chrono::offset::Utc::now().timestamp();
+        let timestamp = Timestamp::now().as_second();
         let payload = format!(
             "{{\"sensor\": \"BME680\", \"time\": {}, \"value\": 42.0}}",
             timestamp

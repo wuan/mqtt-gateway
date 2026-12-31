@@ -10,8 +10,7 @@ on:
     branches: [ "main" ]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -139,7 +138,7 @@ jobs:
         run: cargo clippy --all-targets --message-format=json -- -D warnings &> clippy.json
 
       - name: Update Sonar
-        uses: sonarsource/sonarqube-scan-action@v9
+        uses: sonarsource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         if: github.secret_source == 'Actions'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

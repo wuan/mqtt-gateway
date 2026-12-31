@@ -12,8 +12,8 @@ env_logger = { version = "^0.11", default-features = false, features = ["auto-co
 serde_json = "^1.0"
 serde = { version = "^1.0", features = ["derive"] }
 influxdb = "^0.8"
-chrono = "^0.4"
-postgres = { version = "^0.19" , features = ["with-chrono-0_4"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
+postgres = "^0.19"
 postgres-native-tls = "0.5"
 native-tls = "0.2"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
